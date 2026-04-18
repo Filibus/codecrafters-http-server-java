@@ -13,7 +13,7 @@ public class Main {
     static String CLRF = "\r\n";
     static String notFound404 = "HTTP/1.1 404 Not Found";
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         // You can use print statements as follows for debugging, they'll be visible when running tests.
 
         try (ServerSocket serverSocket = new ServerSocket(4221)) {
@@ -22,23 +22,34 @@ public class Main {
             // ensures that we don't run into 'Address already in use' errors
             serverSocket.setReuseAddress(true);
 
-            try (Socket clientSocket = serverSocket.accept()) {
-                byte[] buffer = new byte[1024];
-                InputStream inputStream = clientSocket.getInputStream();
-                OutputStream outputStream = clientSocket.getOutputStream();
-                int bytesRead = inputStream.read(buffer);
-                if (bytesRead <= 0) {
-                    return;
-                }
-                String requestPath = getRequestPath(buffer, bytesRead);
-                Map<String, String> headers = parseHeaders(buffer, bytesRead);
-                String response = handleRequest(requestPath, headers);
-                outputStream.write(response.getBytes(StandardCharsets.UTF_8));
-                outputStream.flush();
+            while (true) {
+                Socket clientSocket = serverSocket.accept();
+                Thread.ofVirtual().start(() -> {
+                    try (clientSocket) {
+                        handleClient(clientSocket);
+                    } catch (IOException e) {
+                        System.out.println("IOException: " + e.getMessage());
+                    }
+                });
             }
         } catch (IOException e) {
             System.out.println("IOException: " + e.getMessage());
         }
+    }
+
+    static void handleClient(Socket clientSocket) throws IOException {
+        byte[] buffer = new byte[1024];
+        InputStream inputStream = clientSocket.getInputStream();
+        OutputStream outputStream = clientSocket.getOutputStream();
+        int bytesRead = inputStream.read(buffer);
+        if (bytesRead <= 0) {
+            return;
+        }
+        String requestPath = getRequestPath(buffer, bytesRead);
+        Map<String, String> headers = parseHeaders(buffer, bytesRead);
+        String response = handleRequest(requestPath, headers);
+        outputStream.write(response.getBytes(StandardCharsets.UTF_8));
+        outputStream.flush();
     }
 
     static Map<String, String> parseHeaders(byte[] buffer, int length) {
@@ -58,7 +69,7 @@ public class Main {
         return request.split(CLRF);
     }
 
-    static String handleRequest(String requestPath , Map<String, String> requestHeaders) {
+    static String handleRequest(String requestPath, Map<String, String> requestHeaders) {
         if (requestPath.equals("/")) {
             return default200 + CLRF + CLRF;
         } else if (requestPath.startsWith("/echo")) {
