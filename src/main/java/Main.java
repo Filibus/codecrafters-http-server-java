@@ -4,6 +4,7 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Map;
 
 public class Main {
@@ -30,7 +31,8 @@ public class Main {
                     return;
                 }
                 String requestPath = getRequestPath(buffer, bytesRead);
-                String response = handleRequest(requestPath);
+                Map<String, String> headers = parseHeaders(buffer, bytesRead);
+                String response = handleRequest(requestPath, headers);
                 outputStream.write(response.getBytes(StandardCharsets.UTF_8));
                 outputStream.flush();
             }
@@ -39,12 +41,24 @@ public class Main {
         }
     }
 
+    static Map<String, String> parseHeaders(byte[] buffer, int length) {
+        String[] lines = getRequestLines(buffer, length);
+        Map<String, String> headers = new HashMap<>();
+        for (int i = 1; i < lines.length; i++) {
+            String[] parts = lines[i].split(": ");
+            if (parts.length == 2) {
+                headers.put(parts[0], parts[1]);
+            }
+        }
+        return headers;
+    }
+
     static String[] getRequestLines(byte[] buffer, int length) {
         String request = new String(buffer, 0, length, StandardCharsets.ISO_8859_1);
         return request.split(CLRF);
     }
 
-    static String handleRequest(String requestPath) {
+    static String handleRequest(String requestPath , Map<String, String> requestHeaders) {
         if (requestPath.equals("/")) {
             return default200 + CLRF + CLRF;
         } else if (requestPath.startsWith("/echo")) {
@@ -55,8 +69,20 @@ public class Main {
             }
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(pathValue.length()));
             return default200 + CLRF + attachHeaders(headers) + pathValue;
+        } else if (requestPath.startsWith("/user-agent")) {
+            String userAgent = handleUserAgent(requestHeaders);
+            Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
+            return default200 + CLRF + attachHeaders(headers) + userAgent;
         }
         return notFound404 + CLRF + CLRF;
+    }
+
+    static String handleUserAgent(Map<String, String> headers) {
+        String userAgent = headers.get("User-Agent");
+        if (userAgent == null) {
+            return "";
+        }
+        return userAgent;
     }
 
     static String getRequestMethod(byte[] buffer, int length) {
