@@ -1,9 +1,13 @@
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -52,6 +56,12 @@ public class Main {
         outputStream.flush();
     }
 
+//    static FileInputStream getFile(String path) throws IOException {
+//        File file  = Path.of(path).toFile();
+//        int lenght = file.getPath().getBytes(StandardCharsets.UTF_8).length
+//        return new FileInputStream(file);
+//    }
+
     static Map<String, String> parseHeaders(byte[] buffer, int length) {
         String[] lines = getRequestLines(buffer, length);
         Map<String, String> headers = new HashMap<>();
@@ -84,8 +94,30 @@ public class Main {
             String userAgent = handleUserAgent(requestHeaders);
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
             return default200 + CLRF + attachHeaders(headers) + userAgent;
+        } else if (requestPath.startsWith("/files/")) {
+            String[] parts = requestPath.split("/");
+            String fileName = parts.length > 2 ? parts[2] : "";
+            if (fileName.isEmpty()) {
+                return notFound404 + CLRF + CLRF;
+            }
+            try {
+                FileInputStream fileStream = getFile("/files/" + fileName);
+                byte[] fileContent = fileStream.readAllBytes();
+                Map<String, String> headers = Map.of("Content-Type", "application/octet-stream", "Content-Length", String.valueOf(fileContent.length));
+                return default200 + CLRF + attachHeaders(headers) + new String(fileContent, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return notFound404 + CLRF + CLRF;
+            }
         }
         return notFound404 + CLRF + CLRF;
+    }
+
+    static FileInputStream getFile(String path) throws IOException {
+        File file = Path.of(path).toFile();
+        if (!file.exists() || !file.isFile()) {
+            throw new FileNotFoundException("File not found: " + path);
+        }
+        return new FileInputStream(file);
     }
 
     static String handleUserAgent(Map<String, String> headers) {
