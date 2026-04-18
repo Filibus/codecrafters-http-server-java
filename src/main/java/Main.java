@@ -52,14 +52,7 @@ public class Main {
         }
         String requestPath = getRequestPath(buffer, bytesRead);
         Map<String, String> headers = parseHeaders(buffer, bytesRead);
-        if (requestPath.startsWith("/files/")) {
-            if (!writeFileResponse(outputStream, requestPath, directory)) {
-                outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
-            }
-        } else {
-            String response = handleRequest(requestPath, headers);
-            outputStream.write(response.getBytes(StandardCharsets.UTF_8));
-        }
+        handleRequest(outputStream, requestPath, headers, directory);
         outputStream.flush();
     }
 
@@ -80,23 +73,30 @@ public class Main {
         return request.split(CLRF);
     }
 
-    static String handleRequest(String requestPath, Map<String, String> requestHeaders) {
+    static void handleRequest(OutputStream outputStream, String requestPath, Map<String, String> requestHeaders, String directory)
+            throws IOException {
         if (requestPath.equals("/")) {
-            return default200 + CLRF + CLRF;
+            outputStream.write((default200 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
         } else if (requestPath.startsWith("/echo")) {
             String[] parts = requestPath.split("/");
             String pathValue = parts.length > 2 ? parts[2] : "";
             if (pathValue.isEmpty()) {
-                return notFound404 + CLRF + CLRF;
+                outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+                return;
             }
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(pathValue.length()));
-            return default200 + CLRF + attachHeaders(headers) + pathValue;
+            outputStream.write((default200 + CLRF + attachHeaders(headers) + pathValue).getBytes(StandardCharsets.UTF_8));
         } else if (requestPath.startsWith("/user-agent")) {
             String userAgent = handleUserAgent(requestHeaders);
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
-            return default200 + CLRF + attachHeaders(headers) + userAgent;
+            outputStream.write((default200 + CLRF + attachHeaders(headers) + userAgent).getBytes(StandardCharsets.UTF_8));
+        } else if (requestPath.startsWith("/files/")) {
+            if (!writeFileResponse(outputStream, requestPath, directory)) {
+                outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+            }
+        } else {
+            outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
         }
-        return notFound404 + CLRF + CLRF;
     }
 
     static boolean writeFileResponse(OutputStream outputStream, String requestPath, String directory) throws IOException {
