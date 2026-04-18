@@ -4,11 +4,13 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 public class Main {
 
-    static String default200 = "HTTP/1.1 200 OK\r\n\r\n";
-    static String notFound404 = "HTTP/1.1 404 Not Found\r\n\r\n";
+    static String default200 = "HTTP/1.1 200 OK";
+    static String CLRF = "\r\n";
+    static String notFound404 = "HTTP/1.1 404 Not Found";
 
     public static void main(String[] args) {
         // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -39,14 +41,22 @@ public class Main {
 
     static String[] getRequestLines(byte[] buffer, int length) {
         String request = new String(buffer, 0, length, StandardCharsets.ISO_8859_1);
-        return request.split("\r\n");
+        return request.split(CLRF);
     }
 
     static String handleRequest(String requestPath) {
         if (requestPath.equals("/")) {
-            return default200;
+            return default200 + CLRF;
+        } else if (requestPath.startsWith("/echo")) {
+            String[] parts = requestPath.split("/");
+            String pathValue = parts.length > 2 ? parts[2] : "";
+            if (pathValue.isEmpty()) {
+                return notFound404 + CLRF;
+            }
+            Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(pathValue.length()));
+            return default200 + CLRF + attachHeaders(headers) + pathValue;
         }
-        return notFound404;
+        return notFound404 + CLRF;
     }
 
     static String getRequestMethod(byte[] buffer, int length) {
@@ -65,6 +75,13 @@ public class Main {
         }
         String[] parts = lines[0].split(" ");
         return parts.length > 1 ? parts[1] : "";
+    }
+
+    static String attachHeaders(Map<String, String> headers) {
+        StringBuilder sbHeaders = new StringBuilder();
+        headers.forEach((key, value) -> sbHeaders.append(key).append(": ").append(value).append("\r\n"));
+        sbHeaders.append("\r\n");
+        return sbHeaders.toString();
     }
 
 }
