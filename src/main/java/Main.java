@@ -46,17 +46,17 @@ public class Main {
 
     static String handleRequest(String requestPath) {
         if (requestPath.equals("/")) {
-            return default200 + CLRF;
+            return default200 + CLRF + CLRF;
         } else if (requestPath.startsWith("/echo")) {
             String[] parts = requestPath.split("/");
             String pathValue = parts.length > 2 ? parts[2] : "";
             if (pathValue.isEmpty()) {
-                return notFound404 + CLRF;
+                return notFound404 + CLRF + CLRF;
             }
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(pathValue.length()));
             return default200 + CLRF + attachHeaders(headers) + pathValue;
         }
-        return notFound404 + CLRF;
+        return notFound404 + CLRF + CLRF;
     }
 
     static String getRequestMethod(byte[] buffer, int length) {
