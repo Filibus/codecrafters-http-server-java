@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -12,6 +13,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 
 public class Main {
 
@@ -141,14 +143,23 @@ public class Main {
                 outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
                 return;
             }
-            String compressionHeader = requestHeaders.get("Accept-Encoding");
-            Map<String, String> responseheaders = new HashMap<>();
-            responseheaders.put("Content-Type", "text/plain");
-            responseheaders.put("Content-Length", String.valueOf(pathValue.length()));
-            if (compressionHeader != null && compressionHeader.contains("gzip")) {
-                responseheaders.put("Content-Encoding", "gzip");
+            byte[] bodyBytes = pathValue.getBytes(StandardCharsets.UTF_8);
+            String acceptEncoding = requestHeaders.get("Accept-Encoding");
+            boolean useGzip = acceptEncoding != null && acceptEncoding.contains("gzip");
+
+            Map<String, String> responseHeaders = new HashMap<>();
+            responseHeaders.put("Content-Type", "text/plain");
+            byte[] responseBodyBytes;
+            if (useGzip) {
+                responseBodyBytes = gzipCompress(bodyBytes);
+                responseHeaders.put("Content-Encoding", "gzip");
+            } else {
+                responseBodyBytes = bodyBytes;
             }
-            outputStream.write((default200 + CLRF + attachHeaders(responseheaders) + pathValue).getBytes(StandardCharsets.UTF_8));
+            responseHeaders.put("Content-Length", String.valueOf(responseBodyBytes.length));
+
+            outputStream.write((default200 + CLRF + attachHeaders(responseHeaders)).getBytes(StandardCharsets.UTF_8));
+            outputStream.write(responseBodyBytes);
         } else if (requestPath.startsWith("/user-agent")) {
             String userAgent = handleUserAgent(requestHeaders);
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
@@ -229,6 +240,14 @@ public class Main {
         headers.forEach((key, value) -> sbHeaders.append(key).append(": ").append(value).append("\r\n"));
         sbHeaders.append("\r\n");
         return sbHeaders.toString();
+    }
+
+    static byte[] gzipCompress(byte[] data) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
+            gzip.write(data);
+        }
+        return out.toByteArray();
     }
 
     static String getDirectory(String[] args) {
