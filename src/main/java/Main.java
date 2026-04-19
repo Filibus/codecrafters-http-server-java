@@ -146,7 +146,7 @@ public class Main {
             responseheaders.put("Content-Type", "text/plain");
             responseheaders.put("Content-Length", String.valueOf(pathValue.length()));
             if (compressionHeader != null && compressionHeader.contains("gzip")) {
-                responseheaders.put("Content-Encoding", compressionHeader);
+                responseheaders.put("Content-Encoding", "gzip");
             }
             outputStream.write((default200 + CLRF + attachHeaders(responseheaders) + pathValue).getBytes(StandardCharsets.UTF_8));
         } else if (requestPath.startsWith("/user-agent")) {
