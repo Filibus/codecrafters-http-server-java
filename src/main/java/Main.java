@@ -22,7 +22,7 @@ public class Main {
     static String CLRF = "\r\n";
     static String notFound404 = "HTTP/1.1 404 Not Found";
 
-    record HttpRequest(String method, String path, Map<String, String> headers, byte[] body) {
+    record HttpRequest(String method, String path, String httpVersion, Map<String, String> headers, byte[] body) {
     }
 
     public static void main(String[] args) {
@@ -53,9 +53,18 @@ public class Main {
     static void handleClient(Socket clientSocket, String directory) throws IOException {
         InputStream inputStream = clientSocket.getInputStream();
         OutputStream outputStream = clientSocket.getOutputStream();
-        HttpRequest request = readHttpRequest(inputStream);
-        handleRequest(outputStream, request, directory);
-        outputStream.flush();
+        while (true) {
+            HttpRequest request = readHttpRequest(inputStream);
+            if (request == null) {
+                break;
+            }
+            boolean closeAfter = shouldCloseAfterResponse(request);
+            handleRequest(outputStream, request, directory, closeAfter);
+            outputStream.flush();
+            if (closeAfter) {
+                break;
+            }
+        }
     }
 
     static HttpRequest readHttpRequest(InputStream in) throws IOException {
@@ -68,6 +77,9 @@ public class Main {
             }
             int n = in.read(buf, total, buf.length - total);
             if (n <= 0) {
+                if (total == 0) {
+                    return null;
+                }
                 throw new IOException("Unexpected end of stream while reading headers");
             }
             total += n;
@@ -78,12 +90,13 @@ public class Main {
         String headerSection = new String(buf, 0, headerEnd, StandardCharsets.ISO_8859_1);
         String[] headerLines = headerSection.split(CLRF, -1);
         if (headerLines.length == 0) {
-            return new HttpRequest("", "", Map.of(), new byte[0]);
+            return new HttpRequest("", "", "HTTP/1.1", Map.of(), new byte[0]);
         }
 
         String[] requestLineParts = headerLines[0].split(" ");
         String method = requestLineParts.length > 0 ? requestLineParts[0] : "";
         String path = requestLineParts.length > 1 ? requestLineParts[1] : "";
+        String httpVersion = requestLineParts.length > 2 ? requestLineParts[2] : "HTTP/1.1";
 
         Map<String, String> headers = new HashMap<>();
         for (int i = 1; i < headerLines.length; i++) {
@@ -116,7 +129,53 @@ public class Main {
             }
         }
 
-        return new HttpRequest(method, path, headers, body);
+        return new HttpRequest(method, path, httpVersion, headers, body);
+    }
+
+    static String getHeaderIgnoreCase(Map<String, String> headers, String name) {
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey().equalsIgnoreCase(name)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    static boolean connectionTokensContain(String connectionHeader, String token) {
+        if (connectionHeader == null) {
+            return false;
+        }
+        for (String part : connectionHeader.split(",")) {
+            if (part.trim().equalsIgnoreCase(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean shouldCloseAfterResponse(HttpRequest request) {
+        String version = request.httpVersion().isEmpty() ? "HTTP/1.1" : request.httpVersion();
+        String connection = getHeaderIgnoreCase(request.headers(), "Connection");
+        if (connectionTokensContain(connection, "close")) {
+            return true;
+        }
+        if (version.equalsIgnoreCase("HTTP/1.0")) {
+            return !connectionTokensContain(connection, "keep-alive");
+        }
+        return false;
+    }
+
+    static String buildHeaderBlock(String statusLine, Map<String, String> headers, boolean closeAfter, String requestHttpVersion) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(statusLine).append(CLRF);
+        if (closeAfter) {
+            sb.append("Connection: close").append(CLRF);
+        } else if ("HTTP/1.0".equalsIgnoreCase(requestHttpVersion)) {
+            sb.append("Connection: keep-alive").append(CLRF);
+        }
+        headers.forEach((key, value) -> sb.append(key).append(": ").append(value).append(CLRF));
+        sb.append(CLRF);
+        return sb.toString();
     }
 
     static int indexOfHeaderEnd(byte[] buf, int len) {
@@ -128,19 +187,20 @@ public class Main {
         return -1;
     }
 
-    static void handleRequest(OutputStream outputStream, HttpRequest request, String directory)
+    static void handleRequest(OutputStream outputStream, HttpRequest request, String directory, boolean closeAfter)
             throws IOException {
         String requestPath = request.path();
         String requestMethod = request.method();
         Map<String, String> requestHeaders = request.headers();
+        String httpVersion = request.httpVersion();
 
         if (requestPath.equals("/")) {
-            outputStream.write((default200 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+            outputStream.write(buildHeaderBlock(default200, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
         } else if (requestPath.startsWith("/echo")) {
             String[] parts = requestPath.split("/");
             String pathValue = parts.length > 2 ? parts[2] : "";
             if (pathValue.isEmpty()) {
-                outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+                outputStream.write(buildHeaderBlock(notFound404, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
                 return;
             }
             byte[] bodyBytes = pathValue.getBytes(StandardCharsets.UTF_8);
@@ -158,33 +218,38 @@ public class Main {
             }
             responseHeaders.put("Content-Length", String.valueOf(responseBodyBytes.length));
 
-            outputStream.write((default200 + CLRF + attachHeaders(responseHeaders)).getBytes(StandardCharsets.UTF_8));
+            outputStream.write(buildHeaderBlock(default200, responseHeaders, closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
             outputStream.write(responseBodyBytes);
         } else if (requestPath.startsWith("/user-agent")) {
             String userAgent = handleUserAgent(requestHeaders);
-            Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
-            outputStream.write((default200 + CLRF + attachHeaders(headers) + userAgent).getBytes(StandardCharsets.UTF_8));
+            byte[] userAgentBytes = userAgent.getBytes(StandardCharsets.UTF_8);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "text/plain");
+            headers.put("Content-Length", String.valueOf(userAgentBytes.length));
+            outputStream.write(buildHeaderBlock(default200, headers, closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
+            outputStream.write(userAgentBytes);
         } else if (requestPath.startsWith("/files/")) {
             String[] parts = requestPath.split("/");
             String fileName = parts.length > 2 ? parts[2] : "";
             if ("POST".equals(requestMethod)) {
                 if (fileName.isEmpty()) {
-                    outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+                    outputStream.write(buildHeaderBlock(notFound404, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
                     return;
                 }
                 writeUploadedFile(directory, fileName, request.body());
-                outputStream.write((default201 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+                outputStream.write(buildHeaderBlock(default201, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
                 return;
             }
-            if (!writeFileResponse(outputStream, requestPath, directory)) {
-                outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+            if (!writeFileResponse(outputStream, requestPath, directory, closeAfter, httpVersion)) {
+                outputStream.write(buildHeaderBlock(notFound404, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
             }
         } else {
-            outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
+            outputStream.write(buildHeaderBlock(notFound404, Map.of(), closeAfter, httpVersion).getBytes(StandardCharsets.UTF_8));
         }
     }
 
-    static boolean writeFileResponse(OutputStream outputStream, String requestPath, String directory) throws IOException {
+    static boolean writeFileResponse(OutputStream outputStream, String requestPath, String directory, boolean closeAfter,
+                                       String requestHttpVersion) throws IOException {
         String[] parts = requestPath.split("/");
         String fileName = parts.length > 2 ? parts[2] : "";
         if (fileName.isEmpty()) {
@@ -192,11 +257,10 @@ public class Main {
         }
         try (FileInputStream fileStream = openFileForServing(directory, fileName)) {
             byte[] fileContent = fileStream.readAllBytes();
-            String headerBlock = default200 + CLRF
-                    + "Content-Type: application/octet-stream" + CLRF
-                    + "Content-Length: " + fileContent.length + CLRF
-                    + CLRF;
-            outputStream.write(headerBlock.getBytes(StandardCharsets.US_ASCII));
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "application/octet-stream");
+            headers.put("Content-Length", String.valueOf(fileContent.length));
+            outputStream.write(buildHeaderBlock(default200, headers, closeAfter, requestHttpVersion).getBytes(StandardCharsets.US_ASCII));
             outputStream.write(fileContent);
             return true;
         } catch (FileNotFoundException e) {
@@ -233,13 +297,6 @@ public class Main {
             return "";
         }
         return userAgent;
-    }
-
-    static String attachHeaders(Map<String, String> headers) {
-        StringBuilder sbHeaders = new StringBuilder();
-        headers.forEach((key, value) -> sbHeaders.append(key).append(": ").append(value).append("\r\n"));
-        sbHeaders.append("\r\n");
-        return sbHeaders.toString();
     }
 
     static byte[] gzipCompress(byte[] data) throws IOException {
