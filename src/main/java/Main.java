@@ -141,8 +141,14 @@ public class Main {
                 outputStream.write((notFound404 + CLRF + CLRF).getBytes(StandardCharsets.UTF_8));
                 return;
             }
-            Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(pathValue.length()));
-            outputStream.write((default200 + CLRF + attachHeaders(headers) + pathValue).getBytes(StandardCharsets.UTF_8));
+            String compressionHeader = requestHeaders.get("Accept-Encoding");
+            Map<String, String> responseheaders = new HashMap<>();
+            responseheaders.put("Content-Type", "text/plain");
+            responseheaders.put("Content-Length", String.valueOf(pathValue.length()));
+            if (compressionHeader != null && compressionHeader.contains("gzip")) {
+                responseheaders.put("Accept-Encoding", compressionHeader);
+            }
+            outputStream.write((default200 + CLRF + attachHeaders(responseheaders) + pathValue).getBytes(StandardCharsets.UTF_8));
         } else if (requestPath.startsWith("/user-agent")) {
             String userAgent = handleUserAgent(requestHeaders);
             Map<String, String> headers = Map.of("Content-Type", "text/plain", "Content-Length", String.valueOf(userAgent.length()));
